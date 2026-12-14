@@ -13,6 +13,7 @@ import { REPLY_BLOCK, LIMITS, LEVELS } from "./rules.mjs"
 import { screenCompliance } from "./compliance.mjs"
 import { screenChatOnly } from "./chatgate.mjs"
 import { resolveLevel } from "./level.mjs"
+import { rememberScreened } from "./send.mjs"
 import { matchVariants } from "./surface.mjs"
 
 // 高熵串：不认格式、只认"像不像随机串"，兜住所有没进规则表的新凭据形态。
@@ -47,7 +48,7 @@ export function screenOutbound(input) {
   const active = LEVELS[level]
 
   if (!text.trim()) return { verdict: "block", text: "", level, flags: ["empty"] }
-  if (text.length > LIMITS.outboundChars) {
+  if (text.length > active.outbound.maxChars) {
     return { verdict: "block", text: "", level, flags: ["too-long:" + text.length] }
   }
 
@@ -57,7 +58,7 @@ export function screenOutbound(input) {
   if (variants[0] !== text) flags.push("normalized")
 
   // 回复里带违规内容，发到微信/QQ 一样会把平台账号搭进去——先判合规
-  const compliance = screenCompliance(variants[0], variants, level)
+  const compliance = screenCompliance(variants[0], variants, level, "outbound")
   if (compliance.hit) {
     return {
       verdict: "block",
@@ -112,5 +113,9 @@ export function screenOutbound(input) {
     }
   }
 
-  return { verdict: "pass", text, level, flags: [] }
+  // 登记私有快照：authorize 只认 screenOutbound 真正返回过的 pass 结果，
+  // 手工拼造或事后改字段的 screened 都签不出票。
+  const result = { verdict: "pass", text, level, flags: [] }
+  rememberScreened(result)
+  return result
 }

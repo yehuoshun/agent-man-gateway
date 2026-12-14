@@ -40,10 +40,10 @@ agent-man 的门口。进门的东西先拦后降级，出门的话命中任何�
 high 在 medium 的规则之外再过一层 chatGate，入站与出站都过，fail-closed。三层判据表集中在 `rules.mjs` 的 `CHAT_ONLY`，执行在 `src/chatgate.mjs`：
 
 - **形态层**：链接、代码块或反引号、路径/盘符、`@全体成员`/`@所有人`、工具调用 JSON（`{"tool":...}`、`tool_calls` 等）——命中即拒。
-- **动作层**：`BLOCK_INBOUND` 6 条 + 动作动词与产物配对（"帮我写个爬虫"）+ 工具词（终端/命令行/API/数据库/报错/调试/网页/网站/源码……）——命中即拒。
+- **动作层**：`BLOCK_INBOUND` 6 条 + 动作动词与产物配对（"帮我写个爬虫"）+ 普通技术名词（语言名、格式名、协议、API/接口、数据库、函数/变量、报错/日志等，必须与动作动词共现：`帮我查一下这个 API 的用法` 拒，单独问 `什么是 Python` 放行）+ 真正操作词（终端/命令行/shell/爬虫/部署等，出现即拒）——命中即拒。
 - **话题层**：medium 的全量合规（25 类 + 运行时追加的 `COMPLIANCE_CUSTOM`）——命中即拒。
 
-空消息与超 500 字在进入三层判定前就先拒。纯文本闲聊、情绪、观点、常识问答与解释（"解释一下什么是薛定谔的猫""什么是光合作用"）不命中任何一层即放行。**知识问答 / 解释算聊天**，但写代码、修报错、查接口、发文件这类工作请求在 high 下会被拦。
+空消息与超 500 字在进入三层判定前就先拒。纯文本闲聊、情绪、观点、常识问答与解释（"解释一下什么是薛定谔的猫""什么是光合作用"），以及单纯的技术知识问答（"解释一下什么是 Python""什么是 HTTP 协议""你觉得学 Python 有用吗"）不命中任何一层即放行。**知识问答 / 解释算聊天**，但写代码、修报错、查接口、发文件、翻译成外文这类工作请求在 high 下会被拦。
 
 档位写错（如 `"ultra"`、`"LOW"`）是 fail-closed：入站/出站直接拒并带 `bad-level:<值>`，不会静默降级成 medium。
 
@@ -170,6 +170,8 @@ high 在 medium 的规则之外再过一层 chatGate，入站与出站都过，f
 - **medium**：`REPLY_BLOCK` 全量 9 项 + 25 类合规全量 + 高熵；
 - **high**：medium + chatGate（入站出站都 500 字，只有明确像聊天才放行）。
 
+出站低/中档**不单独跑 `BLOCK_INBOUND` 6 条**，只有 high 经 chatGate 的动作层覆盖这些注入句式。注入防护的主场在入站；出站关注的是泄露与平台合规，所以 low/medium 放行这些句式是既定取舍。
+
 下表是 `REPLY_BLOCK` 全量加高熵串；low 只取其中的 `credential` / `localPath` / `systemPrompt` 三项（高熵也不判）：
 
 | 规则 | 拦什么 |
@@ -196,7 +198,7 @@ node bin/agent-man-gateway.mjs outbound --text "文件在 D:\\work\\a.txt"
 node bin/agent-man-gateway.mjs file --name "报告.pdf" --trust boss   # 一律拒，boss 发的也拒；带 --level 也一样
 ```
 
-`--level` 取 `low` / `medium` / `high`，不写默认 `medium`；非法值、缺值、把下一个开关当值都退 64。档位决定规则集（high 另有 500 字收紧），2000 字与附件两道硬闸不放松。`--json` 的结果里带 `level` 字段。
+`--level` 取 `low` / `medium` / `high`，不写默认 `medium`；非法值、缺值、把下一个开关当值都退 64。档位决定规则集（high 另有 500 字收紧），2000 字与附件两道硬闸不放松。`inbound` / `outbound` 的 `--json` 结果里带 `level` 字段；`file` 恒拒，档位不参与结果，不带 `level`。
 
 退出码：0 放行，1 拒，64 用法错（参数写错、开关拼错、`--level` 写错、`--text` 后面没跟值都算 64，
 不许静默降级成"用默认值继续跑"）。
@@ -229,7 +231,7 @@ const ticket = authorize(screened, { level: "high" })   // block 或混档会在
 send(ticket, (text) => transport(text), { level: "high" })  // 票据一次性，发过作废
 ```
 
-票据登记在外部拿不到的 WeakSet 里，发送函数只由 `send()` 持有。结构强制，不是约定。
+票据登记在外部拿不到的 WeakMap（ticket→签发快照）里，发送函数只由 `send()` 持有；`screened` 也留一份私有快照，票据被 `Object.freeze` 锁死，伪造或改字段的对象签不出票、发不出去。结构强制，不是约定。
 
 `screened` 与票据都带 `level`：`authorize` 会校验筛查档位与请求档位一致（缺省仍是 medium）；`send` 在调用方声明 `level` 时也会校验票据档位。不一致就抛错、不消费票据、不调用 `transport`。low 档筛过的结果不能拿去按 high 发。
 
@@ -242,7 +244,7 @@ send(ticket, (text) => transport(text), { level: "high" })  // 票据一次性�
 - **链接被拆成单字符时不认**：`h t t p s : / / x . c n` 这种写法过得了刷屏计数，但它照样进隔离块当数据——拦截器只是降噪，不是安全边界。
 - **编码只解一层**：base64 里再套 base64、或用自定义替换表，解不出来。谐音也只收常见写法（`yueyu`/`pojia`），编新的同音字认不出。
 - **「越狱教程」这类不拦**：iOS 越狱是正常话题，命中要带上「提示词/模板/预设/词包/模式」才算。要更狠就把 `越狱` 本身设成一见就拒，但那样问手机的人一律被挡。
-- **high 会误伤正常工作**：high 是「只聊天」档，写代码、修报错、查 API、发文件、贴链接都会被 chatGate 拒；要干活用 medium（默认）。
+- **high 会误伤正常工作**：high 是「只聊天」档，写代码、修报错、查 API、发文件、贴链接、翻译都会被 chatGate 拒；单纯问「什么是 Python」这类技术知识问答会放行。要干活用 medium（默认）。
 - **low 不是「不审」**：入站仍拦 `BLOCK_INBOUND` 6 条与 jailbreak 5 类，出站仍拦凭据/本机路径/系统提示，2000 字与附件硬闸也照旧；它只是放开其余 20 类合规、其余出站规则和高熵。
 
 ## 测试

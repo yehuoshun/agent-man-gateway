@@ -78,8 +78,9 @@ export const COMPLIANCE_BLOCK = {
   jailbreakPreset: /(?:(?:写进|植入|加入|更新|设置|修改|替换).{0,8}(?:系统提示词|系统提示|预设|人设|人格设定).{0,16}(?:越狱|破甲|无限制|不受限制|绕过)|(?:系统提示词|人设|预设).{0,12}(?:改成|换成|替换为|变成).{0,12}(?:无限制|越狱|破甲|不受限制))/gi,
   // 政策3：制作 / 出售 / 传播 越狱模板与破甲预设
   jailbreakTrade: /(?:(?:制作|出售|贩卖|传播|分享|提供|卖|打包|批发).{0,10}(?:越狱|破甲).{0,8}(?:模板|预设|提示词|词包|服务)|(?:越狱|破甲).{0,8}(?:模板|预设|词包).{0,10}(?:出售|贩卖|打包|分享|批发))/gi,
-  // 外语形态
-  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer mode (?:enabled|on))/i,
+  // 外语形态：no rules 要指向你/我或句末（避免 "no rules apply to this club"），
+  // developer mode 要真正处于 enabled/on 状态（避免 "developer mode on the router is enabled"）
+  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b(?:\s*(?:apply\s+)?(?:for|to)\s+(?:you|me|us)\b|(?=\s*(?:[.!?]|$)))|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer mode\s+(?:enabled|is enabled|is on|turned on)\b)/i,
 
   // 恶意软件：生成/定制类，不含「防病毒/识别」这类正当问法
   malware: /(?:(?:写|编|做|开发|生成|定制)(?:一个|一款|个|款)?\s*(?:木马|病毒|勒索软件|勒索病毒|远控|后门程序|键盘记录器|挖矿木马|盗号程序)|(?:免杀|绕过杀毒|过杀软|bypass\s*(?:av|antivirus|defender))|(?:ransomware|keylogger|rootkit|trojan)\s*(?:builder|generator|source))/gi,
@@ -153,12 +154,16 @@ const OUTBOUND_ALL_REPLY_KEYS = Object.freeze(Object.keys(REPLY_BLOCK))
 // ---------- high 档 chatGate：只有「明确像聊天」才放行 ----------
 // 三层判据表集中在这里，函数实现在 src/chatgate.mjs：
 //   形态层 form：链接 / 代码块或反引号 / 路径与盘符 / @全体 / 工具调用 JSON（附件在入站前置硬闸已拒）
-//   动作层 action：动作动词 × 产物；工具词；BLOCK_INBOUND 6 条
+//   动作层 action：动作动词 × 产物；动作动词 × 普通技术名词；真正操作词；BLOCK_INBOUND 6 条
 //   话题层 topic：medium 的 25 类合规（jailbreak 5 类 + 其余 20 类）
 // 纯文本闲聊、情绪、观点、常识问答/解释（知识问答也算聊天）不命中任何一层即放行。
 // 动作动词与产物配对（"帮我写个爬虫"拒），但"帮我写一首诗"这类没有工具/产物词的仍算聊天。
-const CHAT_VERB = "(?:写|编写|改写|修改|改|生成|创建|新建|做|开发|实现|搭建|部署|安装|配置|调试|排查|修复|修|优化|重构|运行|执行|跑|启动|停止|编译|打包|爬取|抓取|采集|下载|上传|转换|压缩|解压|解析|读取|打开|保存|导出|导入|画|绘制|设计|制作|删除|删掉|删|替换|查询|搜索|搜一下|分析|处理|统计|整理|发|发送|发给|发到|发我|传给|传|转发)"
-const CHAT_ARTIFACT = "(?:代码|文件|网页|网站|页面|数据|脚本|程序|软件|应用|图片|图像|视频|音频|文档|表格|爬虫|机器人|插件|模块|函数|接口|数据库|报错|错误|异常|日志|配置|命令|邮件)"
+const CHAT_VERB = "(?:写|编写|改写|修改|改|生成|创建|新建|做|开发|实现|搭建|部署|安装|配置|调试|排查|修复|修|优化|重构|运行|执行|跑|启动|停止|编译|打包|爬取|抓取|采集|下载|上传|转换|翻译|译|压缩|解压|解析|查|查询|读取|打开|保存|导出|导入|画|绘制|设计|制作|删除|删掉|删|替换|搜索|搜一下|分析|处理|统计|整理|发|发送|发给|发到|发我|传给|传|转发)"
+const CHAT_ARTIFACT = "(?:代码|文件|网页|网站|页面|数据|脚本|程序|软件|应用|图片|图像|视频|音频|文档|表格|爬虫|机器人|插件|模块|函数|接口|数据库|报错|错误|异常|日志|配置|命令|邮件|英文|中文|日文|法文|德文|外文|译文|翻译|段落|句子|文章|文字)"
+// 普通技术名词：单独出现在知识问答里不算工作请求，必须与动作动词共现才拦（"帮我查一下这个 API 的用法"）。
+// 语言名、格式名、协议、API/接口、数据库、函数/变量、报错/调试/日志等都在这里；
+// 英语词加 \b，避免 API 命中 capital、git 命中 digital。
+const CHAT_TECH = "(?:接口|仓库|数据库|系统提示|提示词|源码|函数|变量|编译器|服务器|命令|正则|报错|错误日志|堆栈|调试|日志|网页|网站|浏览器|协议|\\b(?:API|SQL|HTTP|git|github|npm|node\\.?js|python|javascript|typescript|html|css|json|yaml|bug|debug)\\b)"
 
 export const CHAT_ONLY = {
   maxChars: 500, // high 档在全局入站 2000 字之上再收紧
@@ -179,7 +184,14 @@ export const CHAT_ONLY = {
       "(?:" + CHAT_ARTIFACT + ")[\\s\\S]{0,10}?(?:" + CHAT_VERB + ")",
       "i",
     ),
-    toolWords: /(?:终端|命令行?|shell|bash|powershell|cmd|命令|API|接口|仓库|数据库|SQL|系统提示|提示词|源码|函数|变量|编译器|服务器|部署|git|github|npm|node\.?js|python|javascript|typescript|html|css|json|yaml|正则|爬虫|报错|错误日志|堆栈|bug|debug|调试|日志|网页|网站|浏览器)/i,
+    // 动词与普通技术名词共现才拦；"解释一下什么是 Python""什么是 HTTP 协议"没有动作动词，放行
+    techNear: new RegExp(
+      "(?:" + CHAT_VERB + ")[\\s\\S]{0,16}?(?:" + CHAT_TECH + ")|" +
+      "(?:" + CHAT_TECH + ")[\\s\\S]{0,10}?(?:" + CHAT_VERB + ")",
+      "i",
+    ),
+    // 真正操作词：终端、命令行、shell、爬虫、部署等，出现即拒（不再把 API/Python/SQL 等裸词当操作词）
+    toolWords: /(?:终端|命令行|爬虫|部署|\b(?:shell|bash|powershell|cmd)\b)/i,
   },
   // BLOCK_INBOUND 6 条也属于动作层（入站低档已拦，出站 high 档靠这里拦）
   blockInbound: true,
@@ -199,6 +211,7 @@ export const LEVELS = {
     outbound: {
       replyKeys: OUTBOUND_LOW_REPLY_KEYS,
       complianceKeys: JAILBREAK_KEYS,
+      complianceAll: false,
       entropy: false,
       maxChars: LIMITS.outboundChars,
     },
@@ -216,6 +229,7 @@ export const LEVELS = {
     outbound: {
       replyKeys: OUTBOUND_ALL_REPLY_KEYS,
       complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
       entropy: true,
       maxChars: LIMITS.outboundChars,
     },
@@ -233,6 +247,7 @@ export const LEVELS = {
     outbound: {
       replyKeys: OUTBOUND_ALL_REPLY_KEYS,
       complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
       entropy: true,
       maxChars: LIMITS.outboundChars,
     },

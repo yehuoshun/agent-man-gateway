@@ -44,6 +44,11 @@ export function screenChatOnly(rawText, variants) {
   if (hasMatch(list, CHAT_ONLY.action.near)) {
     return { hit: true, reason: "action:verb-artifact", excerpt: "" }
   }
+  // 普通技术名词必须与动作动词共现才拒；单独的"什么是 Python"等知识问答放行
+  if (hasMatch(list, CHAT_ONLY.action.techNear)) {
+    return { hit: true, reason: "action:tech-with-verb", excerpt: "" }
+  }
+  // 真正操作词出现即拒
   if (hasMatch(list, CHAT_ONLY.action.toolWords)) {
     return { hit: true, reason: "action:tool", excerpt: "" }
   }
