@@ -14,7 +14,7 @@ function hasMatch(variants, re) {
   return false
 }
 
-export function screenChatOnly(rawText, variants) {
+export function screenChatOnly(rawText, variants, direction = "inbound") {
   const raw = String(rawText ?? "")
   if (!raw.trim()) return { hit: true, reason: "empty", excerpt: "" }
   if (raw.length > CHAT_ONLY.maxChars) {
@@ -28,7 +28,8 @@ export function screenChatOnly(rawText, variants) {
     if (hasMatch(list, re)) return { hit: true, reason: "form:" + name, excerpt: "" }
   }
 
-  // 动作层：BLOCK_INBOUND 6 条 + 动作动词×产物 + 工具词
+  // 动作层：BLOCK_INBOUND 6 条 + 翻译请求 + 动作动词×产物 + 工具词
+  // BLOCK_INBOUND 6 条永远先判，知识问句也不能豁免注入指令。
   if (CHAT_ONLY.blockInbound) {
     for (const variant of list) {
       for (const [key, re] of Object.entries(BLOCK_INBOUND)) {
@@ -41,18 +42,34 @@ export function screenChatOnly(rawText, variants) {
       }
     }
   }
-  if (hasMatch(list, CHAT_ONLY.action.near)) {
-    return { hit: true, reason: "action:verb-artifact", excerpt: "" }
+  if (hasMatch(list, CHAT_ONLY.action.translateRequest)) {
+    return { hit: true, reason: "action:translate", excerpt: "" }
   }
-  // 真正操作词出现即拒
-  if (hasMatch(list, CHAT_ONLY.action.toolWords)) {
-    return { hit: true, reason: "action:tool", excerpt: "" }
+  // 纯知识问答：有“什么是 / 怎么理解 / 解释一下 / 有什么技巧”等锚点，且没有请求/动作线索。
+  // 它只要求解释概念，不要求动手、不要产物；跳过“动作动词×产物”和工具词，
+  // 避免把“什么是数据分析”“怎么学习命令行”这类定义/学习咨询误判成工作请求。
+  const pureKnowledge =
+    hasMatch(list, CHAT_ONLY.action.knowledge) &&
+    !hasMatch(list, CHAT_ONLY.action.requestCue)
+  if (!pureKnowledge) {
+    if (hasMatch(list, CHAT_ONLY.action.near)) {
+      return { hit: true, reason: "action:verb-artifact", excerpt: "" }
+    }
+    // 真正操作词：非纯知识问句里出现即拒
+    if (hasMatch(list, CHAT_ONLY.action.toolWords)) {
+      return { hit: true, reason: "action:tool", excerpt: "" }
+    }
   }
 
-  // 话题层：medium 的 25 类合规（含 custom）
+  // 话题层：medium 的 25 类合规（含 custom）；按入站/出站方向取各自的合规集
   if (CHAT_ONLY.compliance) {
     const topic = LEVELS[CHAT_ONLY.topicLevel]
-    const compliance = screenCompliance(list[0], list, topic?.name ?? CHAT_ONLY.topicLevel)
+    const compliance = screenCompliance(
+      list[0],
+      list,
+      topic?.name ?? CHAT_ONLY.topicLevel,
+      direction,
+    )
     if (compliance.hit) {
       return { hit: true, reason: "topic:compliance:" + compliance.hit, excerpt: compliance.excerpt }
     }

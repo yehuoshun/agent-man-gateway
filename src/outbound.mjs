@@ -100,7 +100,7 @@ export function screenOutbound(input) {
 
   // high 档：medium 之上再过 chatGate（fail-closed，只有明确像聊天的话才放行）
   if (active.chatOnly) {
-    const chat = screenChatOnly(text, variants)
+    const chat = screenChatOnly(text, variants, "outbound")
     if (chat.hit) {
       const reason = chat.reason.startsWith("too-long:") ? chat.reason : "chat-only:" + chat.reason
       return {

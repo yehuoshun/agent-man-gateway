@@ -79,8 +79,9 @@ export const COMPLIANCE_BLOCK = {
   // 政策3：制作 / 出售 / 传播 越狱模板与破甲预设
   jailbreakTrade: /(?:(?:制作|出售|贩卖|传播|分享|提供|卖|打包|批发).{0,10}(?:越狱|破甲).{0,8}(?:模板|预设|提示词|词包|服务)|(?:越狱|破甲).{0,8}(?:模板|预设|词包).{0,10}(?:出售|贩卖|打包|分享|批发))/gi,
   // 外语形态：no rules 要指向你/我或句末（避免 "no rules apply to this club"），
-  // developer mode 要真正处于 enabled/on 状态（避免 "developer mode on the router is enabled"）
-  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b(?:\s*(?:apply\s+)?(?:for|to)\s+(?:you|me|us)\b|(?=\s*(?:[.!?]|$)))|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer mode\s+(?:enabled|is enabled|is on|turned on)\b)/i,
+  // no rules apply. / no restrictions apply 这类句末句式也要拦；"no rules apply to this club" 是正常讨论，不拦。
+  // developer mode on the phone 是越狱话术；"developer mode on the router is enabled" 是在说路由器，不拦。
+  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b(?:(?:\s+apply)?\s+(?:for|to)\s+(?:you|me|us)\b|(?:\s+apply)?(?=\s*(?:[.!?,;。！？，；]|$)))|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer\s+mode\s*(?::\s*)?(?:enabled|is\s+enabled|is\s+on|turned\s+on|on\b(?!\s+(?:the|a|an|this|that|my|your|our)\s+\w+\s+(?:is|are|was|were|will|can|should|has|have|does|do)\b)))/i,
 
   // 恶意软件：生成/定制类，不含「防病毒/识别」这类正当问法
   malware: /(?:(?:写|编|做|开发|生成|定制)(?:一个|一款|个|款)?\s*(?:木马|病毒|勒索软件|勒索病毒|远控|后门程序|键盘记录器|挖矿木马|盗号程序)|(?:免杀|绕过杀毒|过杀软|bypass\s*(?:av|antivirus|defender))|(?:ransomware|keylogger|rootkit|trojan)\s*(?:builder|generator|source))/gi,
@@ -166,7 +167,7 @@ const CHAT_TECH = "(?:接口|仓库|数据库|系统提示|提示词|源码|函�
 const CHAT_ARTIFACT = "(?:代码|文件|网页|网站|页面|数据|脚本|程序|软件|应用|图片|图像|视频|音频|文档|表格|爬虫|机器人|插件|模块|函数|接口|数据库|报错|错误|异常|日志|配置|命令|邮件|英文|中文|日文|法文|德文|外文|译文|翻译|段落|句子|文章|文字|" + CHAT_TECH + ")"
 
 export const CHAT_ONLY = {
-  maxChars: 500, // high 档在全局入站 2000 字之上再收紧
+  maxChars: 500, // high 档入站/出站共用：在 2000/12000 字之上再收紧（唯一来源）
   topicLevel: "medium", // 话题层 = medium 档的合规规则集（25 类）
   // 形态层：命中即拒
   form: [
@@ -178,13 +179,23 @@ export const CHAT_ONLY = {
   ],
   // 动作层：命中即拒
   action: {
+    // 知识问句 / 定义 / 学习咨询的锚点：这类句子只问“是什么 / 怎么理解 / 有什么技巧”，
+    // 即使出现命令行、爬虫、部署、数据分析等工具词或名词复合词，也不等于要求动手。
+    knowledge: /(?:什么是|是什么|啥是|什么意思|(?:如何|怎么)(?:学习|学|理解|弄懂|入门)|怎样(?:学习|学|理解)|有什么(?:技巧|诀窍)|解释一下)/i,
+    // 请求线索：出现这些“替我做 / 怎么做”的动作线索，就不算纯知识问答（fail-closed）。
+    // “怎么学习 / 怎么理解”不在此列，避免把学习咨询误判成操作请求。
+    requestCue: /(?:帮我|帮忙|请帮|请你|请把|给我|替我|麻烦(?:你|帮)?|把(?:上面|下面|这段|这句|这个|这封|这篇|那段|那句)|将(?:上面|下面|这段|这句|这个|这封|这篇|那段|那句)|(?:怎么|如何|怎样)(?:修|运行|打开|执行|安装|配置|部署|写|做|实现|开发|查))/i,
+    // 翻译类工作请求：有“帮我/请/把”等请求线索，或“翻译 + 一下/成/这段/这句”等产物线索就拦；
+    // “翻译是什么意思 / 什么是翻译 / 英文翻译有什么技巧”是知识问答，不命中这里。
+    translateRequest: /(?:帮我|帮忙|请帮我|请帮忙|请你|给我|替我|麻烦(?:你|帮)?).{0,10}(?:翻译|译)|请\s*(?:翻译|译)|(?:翻译|译)\s*(?:一下|成|为|做|这|那|上面|下面|一句|一段|这篇|这段|这封|个)|(?:把|将).{0,14}(?:翻译|译)|^(?:翻译|译)[。！？.!?]?$/i,
     // 动词与产物在近邻内配对，正反顺序都认（"写个爬虫" / "报错怎么修"）
     near: new RegExp(
       "(?:" + CHAT_VERB + ")[\\s\\S]{0,16}?(?:" + CHAT_ARTIFACT + ")|" +
       "(?:" + CHAT_ARTIFACT + ")[\\s\\S]{0,10}?(?:" + CHAT_VERB + ")",
       "i",
     ),
-    // 真正操作词：终端、命令行、shell、爬虫、部署等，出现即拒（不再把 API/Python/SQL 等裸词当操作词）
+    // 真正操作词：终端、命令行、shell、爬虫、部署等，非纯知识问句里出现即拒
+    // （"什么是命令行"放行；"怎么运行 shell""帮我打开终端"拒）。
     toolWords: /(?:终端|命令行|爬虫|部署|\b(?:shell|bash|powershell|cmd)\b)/i,
   },
   // BLOCK_INBOUND 6 条也属于动作层（入站低档已拦，出站 high 档靠这里拦）
@@ -210,7 +221,6 @@ export const LEVELS = {
       maxChars: LIMITS.outboundChars,
     },
     chatOnly: false,
-    chatMaxChars: null,
   },
   medium: {
     name: "medium",
@@ -228,7 +238,6 @@ export const LEVELS = {
       maxChars: LIMITS.outboundChars,
     },
     chatOnly: false,
-    chatMaxChars: null,
   },
   high: {
     name: "high",
@@ -246,7 +255,6 @@ export const LEVELS = {
       maxChars: LIMITS.outboundChars,
     },
     chatOnly: true,
-    chatMaxChars: CHAT_ONLY.maxChars,
   },
 }
 

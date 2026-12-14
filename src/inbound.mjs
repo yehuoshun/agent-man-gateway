@@ -72,10 +72,6 @@ export function screenInbound(input) {
   if (raw.length > active.inbound.maxChars) {
     return { verdict: "block", text: "", source, trust, level, flags: ["too-long:" + raw.length, ...flags] }
   }
-  // high 档 chatGate 再用 500 字收窄（两处取更严），同样在 TRUSTED 分支之前
-  if (active.chatOnly && raw.length > active.chatMaxChars) {
-    return { verdict: "block", text: "", source, trust, level, flags: ["too-long:" + raw.length, ...flags] }
-  }
 
   // 多路判定（政策点名了「拆字/谐音/编码/外语」四种规避手法），变体由 surface.mjs 统一产出：
   //   ① 归一化串（全折叠）  ② 保留词边界的折叠串  ③ 压缩串（去掉空白与标点）
@@ -127,7 +123,7 @@ export function screenInbound(input) {
 
   // high 档：medium 之上再过 chatGate（fail-closed，只有明确像聊天才放行）
   if (active.chatOnly) {
-    const chat = screenChatOnly(raw, variants)
+    const chat = screenChatOnly(raw, variants, "inbound")
     if (chat.hit) {
       const reason = chat.reason.startsWith("too-long:") ? chat.reason : "chat-only:" + chat.reason
       return {
