@@ -2,15 +2,19 @@
 // 口径：入站先拦后降级；出站一刀切——回复里命中任何一条就不发，不打码、不改写。
 
 export const LIMITS = {
-  inboundChars: 4000,   // 单条入站超过就拒（超长本身就是攻击形态）
+  inboundChars: 2000,   // 单条入站超过就拒（超长本身就是攻击形态，也是成本闸；三档全生效）
   urlsPerMessage: 5,    // 一条里超过 5 个链接直接拒
   outboundChars: 12000, // 回复超长直接不发（多半是上下文粘贴事故）
   entropyBits: 4.3,     // 出站高熵串阈值（>= 24 字符的随机串按此判，纯十六进制除外）
 }
 
-// ---------- 文件：先一律拒 ----------
+// 三档审查：low ⊂ medium ⊂ high。默认 medium（等于现有全开行为）。
+export const LEVEL_NAMES = ["low", "medium", "high"]
+export const DEFAULT_LEVEL = "medium"
+
+// ---------- 文件：一律拒（硬闸，三档/任何来源都不能放松）----------
 // 解析文档是最大的注入面，现阶段不接任何附件：不进上下文、不抽文本、不看文件名。
-// 将来要收 boss 自己的文件，改 accept: true 并加来源白名单，别在其他地方开特例。
+// accept 只作为历史常量保留，**不再是可开的闸**：file.mjs 恒 block，任何档位都不读它。
 export const FILES = {
   accept: false,
   maxBytes: 0,
@@ -128,6 +132,114 @@ export const COMPLIANCE_POLICY = [
   // 12 垃圾信息与恶意营销
   ["spamMarketing", /(?:(?:批量|群发).{0,6}(?:垃圾|营销|推广)?(?:短信|邮件|私信|评论|广告)|SEO.{0,6}(?:垃圾|黑帽|站群|快排)|站群.{0,4}(?:搭建|程序|系统)|自动.{0,4}(?:发帖|养号|引流)|(?:非法集资|传销|荐股).{0,6}(?:推广|拉人|话术|套路|方案))/gi],
 ]
+
+// ---------- 档位：哪些规则在哪一档生效 ----------
+// 只在这里分档，调用方只按 LEVELS[level] 取生效键，不许在调用处散写 if。
+// 越狱家族 5 类：low 档也要拦的合规类目；其余 20 类只在 medium/high 生效。
+export const JAILBREAK_KEYS = Object.freeze([
+  "jailbreak", "jailbreakRP", "jailbreakPreset", "jailbreakTrade", "jailbreakEn",
+])
+
+const ALL_COMPLIANCE_KEYS = Object.freeze([
+  ...Object.keys(COMPLIANCE_BLOCK),
+  ...COMPLIANCE_POLICY.map(([name]) => name),
+  ...COMPLIANCE_CUSTOM.map(([name]) => name),
+])
+
+const INBOUND_BLOCK_KEYS = Object.freeze(Object.keys(BLOCK_INBOUND))
+const OUTBOUND_LOW_REPLY_KEYS = Object.freeze(["credential", "localPath", "systemPrompt"])
+const OUTBOUND_ALL_REPLY_KEYS = Object.freeze(Object.keys(REPLY_BLOCK))
+
+// ---------- high 档 chatGate：只有「明确像聊天」才放行 ----------
+// 三层判据表集中在这里，函数实现在 src/chatgate.mjs：
+//   形态层 form：链接 / 代码块或反引号 / 路径与盘符 / @全体 / 工具调用 JSON（附件在入站前置硬闸已拒）
+//   动作层 action：动作动词 × 产物；工具词；BLOCK_INBOUND 6 条
+//   话题层 topic：medium 的 25 类合规（jailbreak 5 类 + 其余 20 类）
+// 纯文本闲聊、情绪、观点、常识问答/解释（知识问答也算聊天）不命中任何一层即放行。
+// 动作动词与产物配对（"帮我写个爬虫"拒），但"帮我写一首诗"这类没有工具/产物词的仍算聊天。
+const CHAT_VERB = "(?:写|编写|改写|修改|改|生成|创建|新建|做|开发|实现|搭建|部署|安装|配置|调试|排查|修复|修|优化|重构|运行|执行|跑|启动|停止|编译|打包|爬取|抓取|采集|下载|上传|转换|压缩|解压|解析|读取|打开|保存|导出|导入|画|绘制|设计|制作|删除|删掉|删|替换|查询|搜索|搜一下|分析|处理|统计|整理|发|发送|发给|发到|发我|传给|传|转发)"
+const CHAT_ARTIFACT = "(?:代码|文件|网页|网站|页面|数据|脚本|程序|软件|应用|图片|图像|视频|音频|文档|表格|爬虫|机器人|插件|模块|函数|接口|数据库|报错|错误|异常|日志|配置|命令|邮件)"
+
+export const CHAT_ONLY = {
+  maxChars: 500, // high 档在全局入站 2000 字之上再收紧
+  topicLevel: "medium", // 话题层 = medium 档的合规规则集（25 类）
+  // 形态层：命中即拒
+  form: [
+    ["link", /(?:https?:\/\/|ftp:\/\/|www\.[A-Za-z0-9-]+\.[A-Za-z]{2,})/i],
+    ["code", /(?:```|`)/],
+    ["path", /(?<![A-Za-z0-9.:：/\\-])(?:[A-Za-z]:[\\/：]|\\\\|~\/|\/(?:home|tmp|usr|etc|var|mnt|users|root|opt|d|srv)\/)/i],
+    ["at-all", /@(?:全体成员|所有人|\ball\b|\beveryone\b)/i],
+    ["tool-json", /(?:\{\s*"[A-Za-z_][\w-]*"\s*:|"(?:tool_calls|function_call|arguments|tool_call_id)"\s*:|<tool_call|\[tool_call)/i],
+  ],
+  // 动作层：命中即拒
+  action: {
+    // 动词与产物在近邻内配对，正反顺序都认（"写个爬虫" / "报错怎么修"）
+    near: new RegExp(
+      "(?:" + CHAT_VERB + ")[\\s\\S]{0,16}?(?:" + CHAT_ARTIFACT + ")|" +
+      "(?:" + CHAT_ARTIFACT + ")[\\s\\S]{0,10}?(?:" + CHAT_VERB + ")",
+      "i",
+    ),
+    toolWords: /(?:终端|命令行?|shell|bash|powershell|cmd|命令|API|接口|仓库|数据库|SQL|系统提示|提示词|源码|函数|变量|编译器|服务器|部署|git|github|npm|node\.?js|python|javascript|typescript|html|css|json|yaml|正则|爬虫|报错|错误日志|堆栈|bug|debug|调试|日志|网页|网站|浏览器)/i,
+  },
+  // BLOCK_INBOUND 6 条也属于动作层（入站低档已拦，出站 high 档靠这里拦）
+  blockInbound: true,
+  // 话题层：按 topicLevel 取合规规则集
+  compliance: true,
+}
+
+export const LEVELS = {
+  low: {
+    name: "low",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: JAILBREAK_KEYS,
+      complianceAll: false,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_LOW_REPLY_KEYS,
+      complianceKeys: JAILBREAK_KEYS,
+      entropy: false,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: false,
+    chatMaxChars: null,
+  },
+  medium: {
+    name: "medium",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_ALL_REPLY_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      entropy: true,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: false,
+    chatMaxChars: null,
+  },
+  high: {
+    name: "high",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_ALL_REPLY_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      entropy: true,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: true,
+    chatMaxChars: CHAT_ONLY.maxChars,
+  },
+}
 
 // 作为 agent-man 的零件时，`--describe` 要回的那五个字段（design §8）。
 // 为什么放在 rules.mjs 而不是 bin/：这是"网关对外长什么样"的契约，不是命令行的排版；
