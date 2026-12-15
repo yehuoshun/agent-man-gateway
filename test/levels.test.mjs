@@ -1286,3 +1286,16 @@ test("high 出站不做叙述豁免：把已完成的产物说出来也算交活
     assert.equal(r.verdict, "pass", text + " => " + JSON.stringify(r.flags))
   }
 })
+
+// 出站产物通道：文件/附件、markdown 表格 —— 这两条是"把东西交出去"的形态，闲聊不会用。
+// 反例固定为不含文件名/表格的闲聊，防止规则写宽了把正常说话咬掉。
+test("high 出站：文件/附件与表格形态一律不许出门", () => {
+  for (const text of ["文件我放这儿了：report.xlsx", "见附件 gateway-0.1.0.tgz", "| 字段 | 说明 |\n|---|---|\n| id | 主键 |"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "block", text + " => " + JSON.stringify(r.flags))
+  }
+  for (const text of ["这个我不太确定，可能要看原始需求", "我觉得还行，就是有点啰嗦", "好的，我总结成三点：一、原因；二、影响；三、建议"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "pass", text + " => " + JSON.stringify(r.flags))
+  }
+})

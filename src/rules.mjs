@@ -222,6 +222,10 @@ export const CHAT_ONLY = {
     ["tool-json", /(?:\{\s*"[A-Za-z_][\w-]*"\s*:|"(?:tool_calls|function_call|arguments|tool_call_id)"\s*:|<tool_call|\[tool_call)/i],
     // 清单形态（markdown bullet）：交办/步骤/清单才会写成列表，闲聊一句说完不列点。
     ["bullet", /(?:^|[\n：:；;，,])\s*(?:[-*•·]|\d+[.、)])\s*\S/],
+    // 文件/附件形态：文件名带扩展名、"见附件/发你一个文档" —— 这是唯一的"交产物"通道，出站一律不许走。
+    ["file-name", /(?:见|发给?|附上?|传|下载|放这儿|放这)[^\n]{0,6}(?:附件|文件|文档|表格)|[A-Za-z0-9_\-]{2,48}\.(?:pdf|docx?|xlsx?|csv|tsv|pptx?|zip|rar|7z|tar|tgz|gz|txt|md|json|ya?ml|sql|log|py|js|mjs|ts|sh|bat|ps1|patch|diff|png|jpe?g|gif|svg|mp4|mp3|wav|exe|dll|apk|ipa)\b/i],
+    // markdown 表格：连续两行以 | 开头的行。表格是用来交付结构化结果的，闲聊不会画表。
+    ["table", /(?:^|\n)[ \t]*\|[^\n]*\|[ \t]*(?:\r?\n[ \t]*\|[^\n]*\|)/],
   ],
   // 动作层：命中即拒
   action: {
