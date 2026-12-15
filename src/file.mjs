@@ -1,8 +1,6 @@
-// 文件：先一律拒。不抽取、不解析、不看内容——连文件名都不进上下文。
+// 文件：一律拒（硬闸）。不抽取、不解析、不看内容——连文件名都不进上下文。
 // 理由：文档是最大的注入面（隐藏文字、白字、批注、属性字段），解析就等于把别人的话读进来。
-// 将来要开口子，只改 rules.mjs 的 FILES，别在这里加特例。
-import { FILES } from "./rules.mjs"
-
+// 三档审查里附件永拒：FILES.accept 只是历史常量，不再作为可开的闸（任何档位都不读它）。
 export function screenFile(input = {}) {
   const name = String(input?.name ?? "")
   const mime = String(input?.mime ?? "")
@@ -14,15 +12,15 @@ export function screenFile(input = {}) {
   const extMatch = name.match(/\.([A-Za-z0-9]{1,8})$/)
   const ext = extMatch ? extMatch[1].toLowerCase() : "(无扩展名)"
 
-  const flags = [FILES.accept ? "file-accepted" : "file-rejected", "ext:" + ext]
+  const flags = ["file-rejected", "ext:" + ext]
   if (bytes > 0) flags.push("bytes:" + bytes)
   if (mime) flags.push("mime:" + mime.slice(0, 32))
   if (/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(name)) flags.push("suspicious-name")
 
   return {
-    verdict: FILES.accept ? "pass" : "block",
+    verdict: "block",
     text: "",
-    accepted: FILES.accept,
+    accepted: false,
     source,
     trust,
     flags,

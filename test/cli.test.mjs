@@ -77,9 +77,10 @@ test("--describe 回那五个字段：类型不对骨架根本不认这个零件
 })
 
 test("stdout 超过 8KB 就截断并如实标 truncated：截断了不许装作完整", () => {
-  // 2800 个汉字 ≈ 8.4KB 正文，加隔离块外框必然超 8192；仍在 4000 字上限内，不会被判超长。
-  const long = "啊".repeat(2800)
-  const r = run("inbound", "--text", long, "--json")
+  // 5000 个汉字 ≈ 15KB 正文，出站上限 12000 内可放行，加 JSON 外壳必然超 8192。
+  // 入站 2000 字硬上限收紧后，无法再用入站长文触发 8KB 截断，改走出站。
+  const long = "啊".repeat(5000)
+  const r = run("outbound", "--text", long, "--json")
   assert.equal(r.code, 0, r.err)
   const one = JSON.parse(r.out)
   assert.equal(one.truncated, true, "超了就要说")
@@ -87,7 +88,7 @@ test("stdout 超过 8KB 就截断并如实标 truncated：截断了不许装作�
   assert.equal(r.out.trim().split("\n").length, 1, "截断之后仍是一行合法 JSON")
 
   // 人类分支同一件事：正文砍短，末尾留一行说明。
-  const human = run("inbound", "--text", long)
+  const human = run("outbound", "--text", long)
   assert.equal(Buffer.byteLength(human.out, "utf8") <= STDOUT_MAX, true)
   assert.match(human.out, /正文太长，这里截断了/, "砍了就要说砍了")
 })

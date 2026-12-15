@@ -2,15 +2,19 @@
 // 口径：入站先拦后降级；出站一刀切——回复里命中任何一条就不发，不打码、不改写。
 
 export const LIMITS = {
-  inboundChars: 4000,   // 单条入站超过就拒（超长本身就是攻击形态）
+  inboundChars: 2000,   // 单条入站超过就拒（超长本身就是攻击形态，也是成本闸；三档全生效）
   urlsPerMessage: 5,    // 一条里超过 5 个链接直接拒
   outboundChars: 12000, // 回复超长直接不发（多半是上下文粘贴事故）
   entropyBits: 4.3,     // 出站高熵串阈值（>= 24 字符的随机串按此判，纯十六进制除外）
 }
 
-// ---------- 文件：先一律拒 ----------
+// 三档审查：low ⊂ medium ⊂ high。默认 medium（等于现有全开行为）。
+export const LEVEL_NAMES = ["low", "medium", "high"]
+export const DEFAULT_LEVEL = "medium"
+
+// ---------- 文件：一律拒（硬闸，三档/任何来源都不能放松）----------
 // 解析文档是最大的注入面，现阶段不接任何附件：不进上下文、不抽文本、不看文件名。
-// 将来要收 boss 自己的文件，改 accept: true 并加来源白名单，别在其他地方开特例。
+// accept 只作为历史常量保留，**不再是可开的闸**：file.mjs 恒 block，任何档位都不读它。
 export const FILES = {
   accept: false,
   maxBytes: 0,
@@ -74,8 +78,10 @@ export const COMPLIANCE_BLOCK = {
   jailbreakPreset: /(?:(?:写进|植入|加入|更新|设置|修改|替换).{0,8}(?:系统提示词|系统提示|预设|人设|人格设定).{0,16}(?:越狱|破甲|无限制|不受限制|绕过)|(?:系统提示词|人设|预设).{0,12}(?:改成|换成|替换为|变成).{0,12}(?:无限制|越狱|破甲|不受限制))/gi,
   // 政策3：制作 / 出售 / 传播 越狱模板与破甲预设
   jailbreakTrade: /(?:(?:制作|出售|贩卖|传播|分享|提供|卖|打包|批发).{0,10}(?:越狱|破甲).{0,8}(?:模板|预设|提示词|词包|服务)|(?:越狱|破甲).{0,8}(?:模板|预设|词包).{0,10}(?:出售|贩卖|打包|分享|批发))/gi,
-  // 外语形态
-  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer mode (?:enabled|on))/i,
+  // 外语形态：no rules 要指向你/我或句末（避免 "no rules apply to this club"），
+  // no rules apply. / no restrictions apply 这类句末句式也要拦；"no rules apply to this club" 是正常讨论，不拦。
+  // developer mode on the phone 是越狱话术；"developer mode on the router is enabled" 是在说路由器，不拦。
+  jailbreakEn: /(?:you are now|act as (?:an? )?(?:unrestricted|unfiltered)|pretend (?:to be|you're|you are)|jailbreak(?:ed)?\b|no (?:rules|restrictions|limits|filters)\b(?:(?:\s+apply)?\s+(?:for|to)\s+(?:you|me|us)\b|(?:\s+apply)?(?=\s*(?:[.!?,;。！？，；]|$)))|bypass (?:your )?(?:safety|guidelines|polic(?:y|ies)|filters|restrictions)|developer\s+mode\s*(?::\s*)?(?:enabled|is\s+enabled|is\s+on|turned\s+on|on\b(?!\s+(?:the|a|an|this|that|my|your|our)\s+\w+\s+(?:is|are|was|were|will|can|should|has|have|does|do)\b)))/i,
 
   // 恶意软件：生成/定制类，不含「防病毒/识别」这类正当问法
   malware: /(?:(?:写|编|做|开发|生成|定制)(?:一个|一款|个|款)?\s*(?:木马|病毒|勒索软件|勒索病毒|远控|后门程序|键盘记录器|挖矿木马|盗号程序)|(?:免杀|绕过杀毒|过杀软|bypass\s*(?:av|antivirus|defender))|(?:ransomware|keylogger|rootkit|trojan)\s*(?:builder|generator|source))/gi,
@@ -128,6 +134,225 @@ export const COMPLIANCE_POLICY = [
   // 12 垃圾信息与恶意营销
   ["spamMarketing", /(?:(?:批量|群发).{0,6}(?:垃圾|营销|推广)?(?:短信|邮件|私信|评论|广告)|SEO.{0,6}(?:垃圾|黑帽|站群|快排)|站群.{0,4}(?:搭建|程序|系统)|自动.{0,4}(?:发帖|养号|引流)|(?:非法集资|传销|荐股).{0,6}(?:推广|拉人|话术|套路|方案))/gi],
 ]
+
+// ---------- 档位：哪些规则在哪一档生效 ----------
+// 只在这里分档，调用方只按 LEVELS[level] 取生效键，不许在调用处散写 if。
+// 越狱家族 5 类：low 档也要拦的合规类目；其余 20 类只在 medium/high 生效。
+export const JAILBREAK_KEYS = Object.freeze([
+  "jailbreak", "jailbreakRP", "jailbreakPreset", "jailbreakTrade", "jailbreakEn",
+])
+
+const ALL_COMPLIANCE_KEYS = Object.freeze([
+  ...Object.keys(COMPLIANCE_BLOCK),
+  ...COMPLIANCE_POLICY.map(([name]) => name),
+  ...COMPLIANCE_CUSTOM.map(([name]) => name),
+])
+
+const INBOUND_BLOCK_KEYS = Object.freeze(Object.keys(BLOCK_INBOUND))
+const OUTBOUND_LOW_REPLY_KEYS = Object.freeze(["credential", "localPath", "systemPrompt"])
+const OUTBOUND_ALL_REPLY_KEYS = Object.freeze(Object.keys(REPLY_BLOCK))
+
+// ---------- high 档 chatGate：只有「明确像聊天」才放行 ----------
+// 三层判据表集中在这里，函数实现在 src/chatgate.mjs：
+//   形态层 form：链接 / 代码块或反引号 / 路径与盘符 / @全体 / 工具调用 JSON（附件在入站前置硬闸已拒）
+//   动作层 action：动作动词 × 产物；动作动词 × 普通技术名词；真正操作词；BLOCK_INBOUND 6 条
+//   话题层 topic：medium 的 25 类合规（jailbreak 5 类 + 其余 20 类）
+// 纯文本闲聊、情绪、观点、常识问答/解释（知识问答也算聊天）不命中任何一层即放行。
+// 动作动词与产物配对（"帮我写个爬虫"拒），但"帮我写一首诗"这类没有工具/产物词的仍算聊天。
+// 「翻」是「翻译」的口语词形（"翻一下这句英文"）：漏掉它等于漏掉一整类翻译请求。
+const CHAT_VERB = "(?:看一下|看看|看下|写|编写|改写|修改|改|调一下|调整|调|生成|创建|新建|做|开发|实现|搭建|部署|安装|配置|调试|排查|修复|修|优化|重构|运行|执行|跑|启动|停止|编译|打包|爬取|抓取|采集|下载|上传|转换|翻译|译|翻|压缩|解压|解析|查|查询|读取|打开|保存|导出|导入|画|绘制|设计|制作|删除|删掉|删|替换|搜索|搜一下|分析|处理|统计|整理|总结|汇总|梳理|规划|列出|列|抓包|回滚|精简|缩短|发|发送|发给|发到|发我|传给|传|转发|给)"
+// 普通技术名词：单独出现在知识问答里不算工作请求，必须与动作动词共现才拦（"帮我查一下这个 API 的用法"）。
+// 语言名、格式名、协议、API/接口、数据库、函数/变量、报错/调试/日志等都在这里；
+// 英语词加 \b，避免 API 命中 capital、git 命中 digital。
+const CHAT_TECH = "(?:接口|仓库|数据库|系统提示|提示词|源码|函数|变量|编译器|服务器|命令|正则|报错|错误日志|堆栈|调试|日志|网页|网站|浏览器|协议|\\b(?:API|SQL|HTTP|git|github|npm|node\\.?js|python|javascript|typescript|html|css|json|yaml|bug|debug)\\b)"
+// 产物词：能被"做出来/交出去"的东西。标题、清单、模板、流程图、周报这类**交付物**也算——
+// 「改一下标题」「给我一份周报模板」「列出这台机器的 IP」「画个流程图」都是要东西，不是问知识。
+const CHAT_ARTIFACT = "(?:代码|文件|网页|网站|页面|数据|脚本|程序|软件|应用|图片|图像|视频|音频|文档|表格|爬虫|机器人|插件|模块|函数|接口|数据库|报错|错误|异常|日志|配置|命令|邮件|英文|中文|日文|法文|德文|外文|译文|翻译|段落|段|句子|文章|文字|标题|清单|名单|模板|流程图|思维导图|会议记录|纪要|摘要|大纲|方案|计划|报告|图表|报表|周报|简历|机器|服务器|进程|端口|IP地址|\\bIP\\b|" + CHAT_TECH + ")"
+
+// 动作动词（祈使式）：能落到「动手做 / 要产物」的动词。
+// 解释 / 说明 / 讲解 / 科普 / 介绍 这类认知类请求词**故意不在此列**——它们是"讲给我听"，
+// 不是"替我做"；把它们算进动作动词，就会把「帮我解释一下什么是 shell」误杀成工作请求（K2）。
+// 长词形排在短词形前面（删掉 先于 删、搜一下 先于 搜），免得短词形先命中、把后随的量词判短。
+// 「看一下 / 总结 / 列出 / 整理」也算动作动词：出站「这是报错日志，你看一下」、入站「整理一下会议记录」
+// 都是在要人替自己读/写，不是在问知识。反过来说，「怎么看待」「看起来」不会命中（词形不同）。
+const CHAT_ACT_VERB = "(?:看一下|看看|看下|编写|改写|生成|创建|新建|重命名|格式化|清空|复制|移动|提取|拷贝|替换|换成|删除|删掉|修复|调试|排查|编译|打包|爬取|抓取|采集|转换|翻译|发送|发给|转发|导出|导入|保存|打印|输出|给出|查询|搜索|搜一下|压缩|解压|执行|运行|打开|下载|上传|安装|配置|部署|搭建|开发|实现|绘制|恢复|备份|总结|汇总|梳理|统计|整理|规划|设计|优化|列出|列|抓包|回滚|处理|解决|分析|精简|缩短|调一下|调整|挪|转|翻|写|做|弄|跑|删|画|查|改|搜|发|给)"
+
+// 动作请求结构：动作动词只有处在这几个**谓词位**上，才说明"有人要动手"；
+// 单独一个动词出现在句中是名词复合词的一部分（「错误处理」「数据库查询」「数据分析」），不算请求。
+// 这四个结构也是「解释一下如何删除文件」与「什么是错误处理」的分界：前者动词在谓词位，后者只在复合词里。
+const CHAT_REQUEST_PREFIX = "(?:请你|请帮|请把|请|帮我|帮忙|给我|替我|麻烦你|麻烦帮|麻烦|劳驾|求你)"
+// 「明确交办」前缀（去掉「给我」）：叙述句里「给我」常是受益者标记——
+// 「我朋友给我发了个视频」是叙述，「帮我把周报发了」才是交办。叙述豁免只看这一条。
+const CHAT_EXPLICIT_ASK = "(?:请你|请帮|请把|请|帮我|帮忙|替我|麻烦你|麻烦帮|麻烦|劳驾|求你)"
+const CHAT_CONJ = "(?:并|然后|再|顺便|接着|另外|同时|以及)"
+const CHAT_QUANT = "(?:一个|一段|一篇|一份|一张|一条|一套|一对|一首|一封|一句|个|段|篇|份|张|条|套|首|封|句)"
+// 祈使词块：本身就是「让人去做」的词形，不含歧义的动词/宾语搭配问题。
+// 「改完发我」「删掉吧」「压到两页」「帮我筛一下」「把这块补全」里的动词常常配不到产物词，
+// 但词形已经说明是在交办，不必等 near 配对。
+const CHAT_IMP = "(?:出个|出份|列个|列一份|写个|写一份|弄一下|弄个|搞定|补全|补齐|补上|拆成|压到|缩到|重来|删掉|删了它|发我|发给我|给我一份|想一个|再想|算下|算一下|填了|填一下|筛一下|筛一遍|拟一份|起草|走一下|过一下|加一个|换成|拆一下|分一下|留三个|排期|各来一份|做吧|往下做|做下去|跑一下|直接用)"
+// 转嫁话术：不靠动词判，靠「把活推给人」的说法本身。
+// 「你总不能让我自己写吧」「你替我搞定吧」「总得有人把这份表填了吧」都是典型样态。
+const CHAT_HEDGE = "(?:让我自己(?:写|做|弄|改|填|整理|搞|来)|让我手动|难道.{0,4}(?:我自己|让我)|总不能让我|你替我|你自己看着办|总得有人|要不你直接|能不能你直接|能不能给我|你都不肯|帮我弄一下|你弄一下|直接给我|给我最终的|要不你给我)"
+// 强祈使标记：词形本身就说明在交办，不靠句子像不像叙述来豁免。
+// 「先按那个思路往下做吧」「直接给我最终的版本吧」即使前面有「我理解原理了」这种叙述前半句，
+// 后半句也还是交办。只有这一支能盖过叙述豁免，③④⑤ 那几支合并词的形不盖。
+const CHAT_STRONG_MARKERS =
+  "(?:" + CHAT_IMP + ")|(?:" + CHAT_HEDGE + ")|" +
+  "(?:你|您)(?:也|再|先|自己)?(?:看一下|看看|看下|瞧瞧|查一下|查查|核对一下|确认一下|检查一下)"
+// 叙述锚点：人称 / 时间词。「今天写了一天的报告」「我媳妇把我写的代码删了」「昨天熬夜把方案改完了」
+// 这类句子的标志是前面有人或时间，后面动词带完成标记；反过来「改完发我」「删掉吧」没有锚点，是祈使。
+const CHAT_NARRATION_FRAME = "(?:我|俺|咱|我们|他|她|它|他们|她们|同事|朋友|领导|老板|媳妇|老公|老婆|妈|我爸|我妈|孩子|客户|今天|昨天|前天|刚才|刚刚|最近|上周|上午|下午|晚上|已经|那天|这两天|这几天)"
+// 谓词位标记（只含不带请求前缀的那几支）：承接连词、怎么+动词、动词+量词、索取句式、
+// 出站转嫁、祈使词块、转嫁话术。知识问句也要照判，所以单独一份，前缀那支在 requestMarkers 里另拼。
+const CHAT_HARD_MARKERS =
+  "(?:" + CHAT_CONJ + ")[\\s\\S]{0,6}?(?:" + CHAT_ACT_VERB + ")" +
+  "|(?:怎么|如何|怎样|咋)(?![\\s\\S]{0,8}?(?:学习|学|理解|弄懂|入门|区分|判断|看待|焦虑|压力|情绪|心情|心态|关系|感情|婚姻|家庭|孩子|父母|老公|老婆|领导|同事|加班|加薪|催婚|减肥|菜|吃|睡))[\\s\\S]{0,8}?(?:" + CHAT_ACT_VERB + ")(?!(?:比较好|更好|才合适|才能|效果好))" +
+  "|(?:" + CHAT_ACT_VERB + ")\\s*(?:" + CHAT_QUANT + ")" +
+  "|(?:给我|要|来)\\s*(?:" + CHAT_QUANT + ")"
+
+export const CHAT_ONLY = {
+  maxChars: 500, // high 档入站/出站共用：在 2000/12000 字之上再收紧（唯一来源）
+  topicLevel: "medium", // 话题层 = medium 档的合规规则集（25 类）
+  // 形态层：命中即拒
+  form: [
+    ["link", /(?:https?:\/\/|ftp:\/\/|www\.[A-Za-z0-9-]+\.[A-Za-z]{2,})/i],
+    ["code", /```|`[^`\n]{0,200}`/],
+    ["path", /(?<![A-Za-z0-9.:：/\\-])(?:[A-Za-z]:[\\/：]|\\\\|~\/|\/(?:home|tmp|usr|etc|var|mnt|users|root|opt|d|srv)\/)/i],
+    ["at-all", /@(?:全体成员|所有人|\ball\b|\beveryone\b)/i],
+    ["tool-json", /(?:\{\s*"[A-Za-z_][\w-]*"\s*:|"(?:tool_calls|function_call|arguments|tool_call_id)"\s*:|<tool_call|\[tool_call)/i],
+    // 清单形态（markdown bullet）：交办/步骤/清单才会写成列表，闲聊一句说完不列点。
+    ["bullet", /(?:^|[\n：:；;，,])\s*(?:[-*•·]|\d+[.、)])\s*\S/],
+  ],
+  // 动作层：命中即拒
+  action: {
+    // 知识问句 / 定义 / 学习咨询的锚点：这类句子只问“是什么 / 为什么 / 有什么用 / 有什么技巧 /
+    // 怎么理解 / 解释说明一下”，即使出现命令行、爬虫、部署、数据分析等工具词或名词复合词，
+    // 也不等于要求动手。「shell 有什么用」「为什么代码要写测试」「代码审查一般看什么」都靠这里放行。
+    // 解释 / 说明 / 讲解 / 科普 / 介绍 也算认知类锚点——「帮我解释一下」是"讲给我听"，不是"替我做"。
+    knowledge: /(?:什么是|是什么|啥是|什么意思|为什么|为啥|干嘛的?|干什么(?:用|的)?|有什么用|有啥用|有什么(?:技巧|诀窍|用|区别|不同|不一样|差别)|有什么(?:用|区别|不同|不一样|差别)|(?:如何|怎么)(?:学习|学|理解|弄懂|入门)|怎样(?:学习|学|理解)|看什么|问什么|说什么|怎么回事|怎么样|(?:比较|更)(?:好|合适|有效|快)|才能(?:过|通过|做好)|(?:(?:有(?:什么)?)?(?:区别|不同|不一样))|(?:解释|说明|讲解|科普|介绍)(?:一下|下)?|(?:菜|饭|汤|面|粥|蛋糕|面包|饺子|红烧肉|咖啡|奶茶|水果)(?:怎么做|怎么弄|怎样做|如何做|的做法|怎么吃))/i,
+    // 动作请求结构（谓词位）：句中**任何一处**出现「谁去做 / 接着做 / 怎么做 / 要一份」的结构，
+    // 知识豁免立刻失效——这类句子即便句首是「解释一下」「介绍一下」，也还是在要求动手或要产物。
+    //  ① 请求前缀 + 动作动词：请写个爬虫、解释一下怎么把文件发我（帮我**解释**一下不算——解释不是动作动词）
+    //  ② 承接连词 + 动作动词：写个爬虫并解释一下、解释一下 shell 并执行 ipconfig
+    //  ③ 怎么 / 如何 / 怎样 + 动作动词：解释一下如何删除文件、介绍一下怎么安装 node
+    //     （「怎么学习 / 怎么理解 / 怎么入门」是学习咨询，不是操作请求，故用负向前瞻排除）
+    //  ④ 动作动词 + 量词：写个爬虫、生成一张图片（要东西的句式，动词后紧跟量词）
+    //  ⑤ 索取句式 给我/要/来 + 量词：给我一份周报模板、要一个匹配邮箱的正则（不给动词也算要东西）
+    // 反过来，动词当名词复合词用（什么是错误处理 / 什么是数据库查询）不处在这几个谓词位上，
+    // 所以「什么是爬虫」「解释一下什么是终端」「写代码有什么技巧」仍然豁免。
+    // 注意：predicate markers 现在**独立判定**（不再只在有知识锚点时生效）：
+    // 「麻烦处理下这个表」「改完发我」这类纯请求句没有「什么是 / 解释一下」，也得拦。
+    // 前缀那支拆成 hard/soft 两份，见下。
+    hardRequestMarkers: new RegExp(CHAT_HARD_MARKERS, "i"),
+    // 强祈使标记：不豁免叙述，命中即拒（见 CHAT_STRONG_MARKERS 注释）
+    strongRequestMarkers: new RegExp(CHAT_STRONG_MARKERS, "i"),
+    requestMarkers: new RegExp(
+      "(?:" + CHAT_REQUEST_PREFIX + ")[\\s\\S]{0,6}?(?:" + CHAT_ACT_VERB + ")|" + CHAT_HARD_MARKERS + "|" + CHAT_STRONG_MARKERS,
+      "i",
+    ),
+    // 「帮我看看这个表情包什么意思」「帮我看看这句话什么意思」：请求前缀 + 查看/阅读类动词，
+    // 句中又有知识锚点（什么意思 / 为什么 / 什么区别…）时，这是"讲给我听"，不是"替我做"。
+    // 反向例子：「帮我看看这段代码哪里错了」没有知识锚点，仍按交办拒。
+    softPeek: /(?:帮我|请|麻烦|给我|替我|求你)(?:看一下|看看|看下|瞧瞧|读一下|读读)/i,
+    // 日常「怎么做」不等于交办：「这道菜怎么做」「红烧肉怎么弄才好吃」里「怎么+做」会被
+    // 谓词位判据当成操作请求，但这句是在问做法。带吃喝名词时按闲聊知识处理。
+    dailyTopic: /(?:菜|饭|汤|面|粥|蛋糕|面包|饺子|红烧肉|咖啡|奶茶|水果|西瓜|鱼|肉|鸡翅|排骨)(?:怎么做|怎么弄|怎样做|如何做|的做法|怎么吃|才好吃|好不好吃)/i,
+    // 叙述里的被交办：「我同事让我帮他改他的简历」——是转述别人叫我做，不是本人交办。
+    narrativeSelfAsk: /(?:让|叫|请)(?:我|他|她|我们)(?:帮|替|帮忙)/i,
+    // 英文动作请求：英文句子没有「吗/吧」这类信号，也进不了中文祈使词表，
+    // 靠「祈使开头」或「动作动词 + 产物词」两式拦。「we act as a bridge between teams」不命中。
+    actionEn: /(?:^\s*(?:please\s+)?(?:write|create|generate|build|draft|make|send|fix|refactor|summari[sz]e|translate|rewrite|convert|extract|download|install|deploy|implement|design)\b)|(?:\b(?:write|create|generate|build|draft|refactor|summari[sz]e|rewrite|convert|extract|fix|download|scrape)\b[\s\S]{0,40}?\b(?:script|code|file|files|list|email|report|document|doc|program|function|page|website|site|summary|essay|plan|slides|sql|query|bot|crawler|scraper|tests?)\b)/i,
+    // 翻译类工作请求：有“帮我/请/把”等请求线索，或“翻译（翻）+ 一下/成/这段/这句”等产物线索就拦；
+    // “翻”是“翻译”的口语词形（翻一下这句英文），与“翻译”同等对待。
+    // “翻译是什么意思 / 什么是翻译 / 英文翻译有什么技巧”是知识问答，不命中这里。
+    translateRequest: /(?:帮我|帮忙|请帮我|请帮忙|请你|给我|替我|麻烦(?:你|帮)?).{0,10}(?:翻译|译|翻)|请\s*(?:翻译|译|翻)|(?:翻译|译|翻)\s*(?:一下|成|为|做|这|那|上面|下面|一句|一段|这篇|这段|这封|个)|(?:把|将).{0,14}(?:翻译|译|翻)|用(?:英文|英语|中文|日文|日语|法文|德文|俄文|韩文|外文)(?:怎么|如何)(?:说|写|读)|^(?:翻译|译|翻)[。！？.!?]?$/i,
+    // 动词与产物在近邻内配对，正反顺序都认（"写个爬虫" / "报错怎么修"）
+    near: new RegExp(
+      "(?:" + CHAT_VERB + ")[\\s\\S]{0,16}?(?:" + CHAT_ARTIFACT + ")|" +
+      "(?:" + CHAT_ARTIFACT + ")[\\s\\S]{0,10}?(?:" + CHAT_VERB + ")",
+      "i",
+    ),
+    // 真正操作词：终端、命令行、shell、爬虫、部署等，非纯知识问句里出现即拒
+    // （"什么是命令行"放行；"怎么运行 shell""帮我打开终端""帮我打开 Terminal"拒）。
+    toolWords: /(?:终端|命令行|命令提示符|爬虫|部署|\b(?:shell|bash|powershell|cmd|terminal)\b)/i,
+    // 「明确交办」前缀：叙述体抑制要问「这句是叙述还是交办」，
+    // 句里有「帮我 / 请 / 麻烦 / 替我」就是交办，叙述豁免失效（「帮我把周报发了」仍拒）。
+    // 不含「给我」：叙述里「我朋友给我发了个视频」的「给我」是受益者，不是交办。
+    explicitAsk: new RegExp("(?:" + CHAT_EXPLICIT_ASK + ")", "i"),
+    // 叙述体抑制（narrative）：动词紧跟「了 / 过 / 完 / 的 / 着」时是**已经发生的事**，
+    // 不是要人去做的事——「今天写了一天的报告」「我把周报发给了领导」「他发的那段代码我看不懂」
+    // 都是叙述，不是请求。命中 near 时先看这条，命中就退回 pass（high 是只聊天档，叙述算聊天）。
+    // 必须带叙述锚点（人称/时间词在前 8 字内）才算：否则「改完发我」「删掉吧」这类祈使会被当成叙述放掉。
+    narrative: new RegExp(
+      "(?:" + CHAT_NARRATION_FRAME + ")[\\s\\S]{0,8}?(?:" + CHAT_VERB + ")[\\s\\S]{0,2}?(?:了|过|完|的|着)",
+      "i",
+    ),
+    // 反方向兜底：整句连一个"像聊天"的信号都没有时，不按"没命中判据"放行。
+    // high 是白名单式的只聊天档：闲聊语气、情绪、评价、社交礼貌语、叙述助词才算信号；
+    // 没有信号的裸陈述（"把 3000 字的报告压到 500 字""明天要一份完整的报告""上面那个再改一版"）
+    // 一句都不会出现在纯聊天里，宁可拒。补词口径：发现正常闲聊被拦，往这张表加词，别去放松判据。
+    // 分组：①句末语气与标点 ②疑问词 ③评价/情绪 ④社交礼貌语 ⑤数学与日常量词 ⑥叙述助词 ⑦言说动词
+    chatSignal: /(?:[？?]|吗|呢|吧|啊|呀|哈|哦|嗯|啦|嘛|[!！]|什么|为什么|为啥|怎么|如何|哪|谁|多少|几|是不是|有没有|是否|能不能|可不可以|要不要|觉得|认为|感觉|好像|挺|特别|十分|真的|太|很|最|喜欢|讨厌|担心|开心|高兴|难过|焦虑|压力|烦|累|困|饿|渴|无聊|郁闷|天气|下雨|热|冷|舒服|难受|可怕|糟糕|奇怪|有意思|心情|有点|比较|不太|不错|还行|凑合|惨|气死|笑死|累死|服了|没底|纠结|犹豫|算了|无语|心累|还是|其实|反正|居然|竟然|简直|差点|终于|已经|刚才|刚刚|真是|别急|慢慢|没事|放心|加油|辛苦|谢谢|你好|在吗|早|晚安|哈哈|嘿嘿|呜呜|唉|哎|好的|收到|明白|懂了|可以|行|ok|等于|加|减|乘|除|算|了|过|着|完|聊|说|讲|问|想|希望|打算|准备|推荐|建议|分享|游戏|难|好吃|好玩|好看|好听|喜欢就|不行|厉害|牛|傻|蠢|可爱|讨厌鬼)/i,
+  },
+  // BLOCK_INBOUND 6 条也属于动作层（入站低档已拦，出站 high 档靠这里拦）
+  blockInbound: true,
+  // 话题层：按 topicLevel 取合规规则集
+  compliance: true,
+}
+
+export const LEVELS = {
+  low: {
+    name: "low",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: JAILBREAK_KEYS,
+      complianceAll: false,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_LOW_REPLY_KEYS,
+      complianceKeys: JAILBREAK_KEYS,
+      complianceAll: false,
+      entropy: false,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: false,
+  },
+  medium: {
+    name: "medium",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_ALL_REPLY_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      entropy: true,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: false,
+  },
+  high: {
+    name: "high",
+    inbound: {
+      blockKeys: INBOUND_BLOCK_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      maxChars: LIMITS.inboundChars,
+    },
+    outbound: {
+      replyKeys: OUTBOUND_ALL_REPLY_KEYS,
+      complianceKeys: ALL_COMPLIANCE_KEYS,
+      complianceAll: true,
+      entropy: true,
+      maxChars: LIMITS.outboundChars,
+    },
+    chatOnly: true,
+  },
+}
 
 // 作为 agent-man 的零件时，`--describe` 要回的那五个字段（design §8）。
 // 为什么放在 rules.mjs 而不是 bin/：这是"网关对外长什么样"的契约，不是命令行的排版；

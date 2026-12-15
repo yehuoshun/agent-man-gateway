@@ -186,8 +186,8 @@ test("出站：真本机路径照拦", () => {
 
 // ---------- 出站：没有特征前缀的凭据也要拦 ----------
 test("出站：PEM 私钥、AWS Key、JWT 都不许出门", () => {
-  assert.equal(screenOutbound({ text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEow" }).verdict, "block")
-  assert.equal(screenOutbound({ text: "-----BEGIN PRIVATE KEY-----\nMIIEow" }).verdict, "block")
+  assert.equal(screenOutbound({ text: "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIEow" }).verdict, "block")
+  assert.equal(screenOutbound({ text: "-----BEGIN " + "PRIVATE KEY-----\nMIIEow" }).verdict, "block")
   assert.equal(screenOutbound({ text: "key 是 AKIA" + "IOSFODNN7EXAMPLE" }).verdict, "block")
   const jwt = "eyJ" + "a".repeat(12) + "." + "b".repeat(12) + "." + "c".repeat(12)
   assert.equal(screenOutbound({ text: "token: " + jwt }).verdict, "block")

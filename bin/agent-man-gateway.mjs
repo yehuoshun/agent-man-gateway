@@ -7,7 +7,7 @@
 //   零件这一侧不许"跑起来才发现参数不对"：所以无参永远是只读的一行，不占任何写通道。
 import {
   BLOCK_INBOUND, COMPLIANCE_BLOCK, COMPLIANCE_CUSTOM, COMPLIANCE_POLICY,
-  PART, REPLY_BLOCK, TRUSTED, screenFile, screenInbound, screenOutbound,
+  PART, REPLY_BLOCK, TRUSTED, LEVEL_NAMES, screenFile, screenInbound, screenOutbound,
 } from "../src/index.mjs"
 
 // design §8：退 64 是参数错、69 是缺依赖、75 是超时。网关没有外部依赖，69/75 用不上，
@@ -22,17 +22,18 @@ const cmd = argv[0]
 // 开关就这些：多余的位置参数、拼错的开关一律退 64。
 // 之前 `--text` 后面紧跟开关时会把开关名当正文收下（`inbound --text --json` 的正文成了字面量
 // `--json`，还 exit 0）——静默降级比报错贵得多，尤其在这种"看起来过了闸"的地方。
-const KNOWN = new Set(["text", "file", "name", "mime", "bytes", "source", "trust", "json"])
+const KNOWN = new Set(["text", "file", "name", "mime", "bytes", "source", "trust", "json", "level"])
 
 const USAGE = "用法:\n" +
   "  agent-man-gateway                        （无参）只读答一行，给 agent-man 当零件用\n" +
   "  agent-man-gateway --describe              报五个字段，给 agent-man 当零件用\n" +
   "  agent-man-gateway inbound --text <文字> [--file <附件名>] [--source group:1] " +
-  "[--trust untrusted|host|self|boss] [--json]\n" +
+  "[--trust untrusted|host|self|boss] [--level low|medium|high] [--json]\n" +
   "  agent-man-gateway file --name <附件名> [--mime <类型>] [--bytes <大小>] " +
-  "[--source group:1] [--trust untrusted] [--json]\n" +
-  "  agent-man-gateway outbound --text <文字> [--json]\n" +
+  "[--source group:1] [--trust untrusted] [--level low|medium|high] [--json]\n" +
+  "  agent-man-gateway outbound --text <文字> [--level low|medium|high] [--json]\n" +
   "\n" +
+  "审查档位：low < medium（默认） < high；附件任何档位一律拒。\n" +
   "退出码：0 放行 / 1 拒 / 64 用法错。\n"
 
 function usage(why) {
@@ -122,17 +123,20 @@ if (got.trust !== undefined && got.trust !== "untrusted" && !TRUSTED.has(got.tru
 if (got.bytes !== undefined && !/^\d+$/.test(got.bytes)) {
   usage("--bytes 要写非负整数，拿到「" + got.bytes + "」")
 }
+if (got.level !== undefined && !LEVEL_NAMES.includes(got.level)) {
+  usage("--level 只认 low / medium / high，拿到「" + got.level + "」")
+}
 
 let result
 if (cmd === "inbound") {
   if (got.text === undefined && got.file === undefined) usage("inbound 至少要有 --text 或 --file")
-  result = screenInbound({ text: got.text, file: got.file, source: got.source, trust: got.trust })
+  result = screenInbound({ text: got.text, file: got.file, source: got.source, trust: got.trust, level: got.level })
 } else if (cmd === "file") {
   if (got.name === undefined) usage("file 要 --name")
-  result = screenFile({ name: got.name, mime: got.mime, bytes: got.bytes, source: got.source, trust: got.trust })
+  result = screenFile({ name: got.name, mime: got.mime, bytes: got.bytes, source: got.source, trust: got.trust, level: got.level })
 } else if (cmd === "outbound") {
   if (got.text === undefined) usage("outbound 要 --text")
-  result = screenOutbound({ text: got.text })
+  result = screenOutbound({ text: got.text, level: got.level })
 } else {
   usage("还不认识「" + cmd + "」")
 }
