@@ -1,0 +1,7 @@
+# gitleaks 指纹白名单（每次 commit/push 前的隐私扫描要能零命中）
+#
+# 下面这条是测试夹具，不是真凭据：test/gateway.test.mjs 里用截断的 PEM 头去验证
+# 「出站不许带私钥」，字符串是 `-----BEGIN RSA PRIVATE KEY-----\nMIIEow…`（正文本身是伪造的短串）。
+# 当前版本已把 PEM 头拆成两段拼接，仓库文本里不再出现完整私钥头；这条指纹只为历史提交留的旧形态，
+# 避免全历史扫描一直报同一处测试夹具。
+caffa6c549b7ace34035c439763370fdfa13d833:test/gateway.test.mjs:private-key:189
