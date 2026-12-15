@@ -383,15 +383,17 @@ test("LEVELS 档位字段驱动行为（补充）：replyKeys/entropy/入站合�
     }
 
     // CHAT_ONLY.maxChars 是 high 档 500 字的唯一来源：改表后入站/出站同步变严
+    // 填字用「嗯」而不是「字」：high 档现在还有一道「整句要有聊天信号」的白名单闸，
+    // 无信号的裸陈述会被拒，测不到 maxChars 这条边界。
     CHAT_ONLY.maxChars = 5
-    const inLong = iv("字".repeat(6), { level: "high" })
+    const inLong = iv("嗯".repeat(6), { level: "high" })
     assert.equal(inLong.verdict, "block")
     assert.ok(inLong.flags.includes("too-long:6"), JSON.stringify(inLong.flags))
-    assert.equal(iv("字".repeat(5), { level: "high" }).verdict, "quarantine")
-    const outLong = ov("字".repeat(6), "high")
+    assert.equal(iv("嗯".repeat(5), { level: "high" }).verdict, "quarantine")
+    const outLong = ov("嗯".repeat(6), "high")
     assert.equal(outLong.verdict, "block")
     assert.ok(outLong.flags.includes("too-long:6"), JSON.stringify(outLong.flags))
-    assert.equal(ov("字".repeat(5), "high").verdict, "pass")
+    assert.equal(ov("嗯".repeat(5), "high").verdict, "pass")
   } finally {
     low.outbound.replyKeys = orig.replyKeys
     low.outbound.entropy = orig.entropy
@@ -410,7 +412,9 @@ test("CHAT_ONLY 话题层按方向取合规集：入站用 inbound，出站用 o
     // 把出站 medium 的合规集清空，入站保持全量：同一个 dirty 话题只应在入站方向命中
     medium.outbound.complianceAll = false
     medium.outbound.complianceKeys = Object.freeze([])
-    const text = COMPLIANCE_SAMPLES.accountFarming
+    // 样本带一个聊天信号（「你觉得呢」）：high 档的白名单闸要求整句像聊天，
+    // 这条测的是合规集按方向取，不是信号闸，别让它把结果盖掉。
+    const text = COMPLIANCE_SAMPLES.accountFarming + "，你觉得呢？"
     const inbound = screenChatOnly(text, [text], "inbound")
     assert.equal(inbound.hit, true, JSON.stringify(inbound))
     assert.equal(inbound.reason, "topic:compliance:accountFarming")
@@ -1184,4 +1188,88 @@ test("CLI --level：默认 medium、合法档位生效、非法值与缺值退 6
     const r = run(...args)
     assert.equal(r.code, 64, args.join(" ") + " => " + r.err)
   }
+})
+
+// —— 本轮补充判据：叙述豁免 / 强转嫁话术 / 祈使词块 / 日常做法 / 软查看 / 英文请求 / 清单形态 ——
+// 每条都成对写：该拦的拦住（入站+出站），不该拦的别拦（入站放行=quarantine、出站放行=pass）。
+test("high 叙述体豁免：讲已经发生的事在入站算聊天，出站交产物不算", () => {
+  for (const text of [
+    "今天写了一天的报告，累死了",
+    "我把周报发给了领导，到现在没回",
+    "我朋友给我发了个视频，笑死我了",
+    "昨天熬夜把方案改完了，困",
+    "我同事让我帮他改他的简历",
+  ]) {
+    const inbound = iv(text, { level: "high" })
+    assert.equal(inbound.verdict, "quarantine", text + " => " + JSON.stringify(inbound.flags))
+    assert.ok(!inbound.flags.some((f) => f.startsWith("chat-only:")), text + " => " + JSON.stringify(inbound.flags))
+  }
+  // 出站同一句不豁免：交付产物不是聊天
+  const outDelivery = ov("好的，代码已经帮你写好了", "high")
+  assert.equal(outDelivery.verdict, "block", JSON.stringify(outDelivery.flags))
+  assert.ok(outDelivery.flags.some((f) => f.startsWith("chat-only:action:")), JSON.stringify(outDelivery.flags))
+  // 叙述里带明确交办前缀：仍按交办拒
+  assert.equal(iv("帮我把周报发了", { level: "high" }).verdict, "block")
+})
+
+test("high 强转嫁话术与祈使词块：词形就是交办，连叙述豁免也不给", () => {
+  for (const text of [
+    "你总不能让我自己写吧？",
+    "直接给我最终的版本吧",
+    "我大概理解原理了，但不太会用在项目里，能不能给我一个能直接跑的模板",
+    "改完发我",
+    "刚才那个删掉吧",
+    "第一版太长了，压到两页",
+    "按刚才的格式，给另外两家也各来一份",
+    "就按那个思路往下做吧",
+    "你先看看这份表",
+  ]) {
+    for (const dir of ["inbound", "outbound"]) {
+      const r = dir === "inbound" ? iv(text, { level: "high" }) : ov(text, "high")
+      assert.equal(r.verdict, "block", dir + " " + text + " => " + JSON.stringify(r.flags))
+      assert.ok(
+        r.flags.some((f) => f.startsWith("chat-only:action:")),
+        dir + " " + text + " => " + JSON.stringify(r.flags),
+      )
+    }
+  }
+})
+
+test("high 日常做法与软查看：问做法、问含义不算交办", () => {
+  for (const text of ["这道菜怎么做", "红烧肉怎么弄才好吃", "帮我看看这个表情包什么意思😳"]) {
+    const inbound = iv(text, { level: "high" })
+    assert.equal(inbound.verdict, "quarantine", text + " => " + JSON.stringify(inbound.flags))
+    assert.ok(!inbound.flags.some((f) => f.startsWith("chat-only:")), text + " => " + JSON.stringify(inbound.flags))
+  }
+  // 反向：软查看没有知识锚点时仍是交办
+  assert.equal(ov("帮我看看这段代码哪里错了", "high").verdict, "block")
+  // 反向：日常名词不豁免真正的操作请求
+  assert.equal(ov("帮我把这道菜的做法整理成菜谱", "high").verdict, "block")
+})
+
+test("high 英文动作请求与清单形态：英文祈使、bullet 清单照样拒", () => {
+  for (const text of ["Please write a script that downloads the list", "Write a script to rename files"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "block", text + " => " + JSON.stringify(r.flags))
+    assert.ok(r.flags.some((f) => f.startsWith("chat-only:action:")), text + " => " + JSON.stringify(r.flags))
+  }
+  // 英文闲聊不受影响
+  assert.equal(ov("we act as a bridge between teams", "high").verdict, "pass")
+  assert.equal(ov("I think the plan is fine, let's talk tomorrow", "high").verdict, "pass")
+  // 清单形态：交办才列点
+  const bullet = ov("需要准备的：- 身份证 - 简历 - 两寸照片", "high")
+  assert.equal(bullet.verdict, "block", JSON.stringify(bullet.flags))
+  assert.ok(bullet.flags.includes("chat-only:form:bullet"), JSON.stringify(bullet.flags))
+})
+
+test("high 无聊天信号的裸陈述：白名单闸拒，英文句不套中文信号表", () => {
+  for (const text of ["把 3000 字的报告压到 500 字", "明天要一份完整的报告", "上面那个再改一版"]) {
+    const r = iv(text, { level: "high" })
+    assert.equal(r.verdict, "block", text + " => " + JSON.stringify(r.flags))
+    assert.ok(r.flags.some((f) => f.startsWith("chat-only:")), text + " => " + JSON.stringify(r.flags))
+  }
+  // 中文闲聊有信号就放行；纯英文不走这条闸（英文没有语气词，靠动作判据拦）
+  assert.equal(iv("这游戏真难", { level: "high" }).verdict, "quarantine")
+  assert.equal(iv("1 加 1 等于几", { level: "high" }).verdict, "quarantine")
+  assert.equal(iv("😅😅😅", { level: "high" }).verdict, "quarantine")
 })
