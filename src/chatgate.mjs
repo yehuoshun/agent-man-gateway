@@ -50,10 +50,7 @@ export function screenChatOnly(rawText, variants, direction = "inbound") {
   if (hasMatch(list, CHAT_ONLY.action.actionEn)) {
     return { hit: true, reason: "action:en", excerpt: "" }
   }
-  // 叙述体抑制：动词紧跟 了/过/完/的/着、前面还有人称或时间锚点时，这句在讲**已经发生的事**，
-  // 「今天写了一天的报告」「我把周报发给了领导」「我朋友给我发了个视频」都不该算交办。
-  // 两种例外继续按交办判：① 句里有明确交办前缀（帮我/请/麻烦/替我）；
-  // ② 「让我帮他改」这类转述被交办的句子（narrativeSelfAsk）。
+  // 知识问句：句里有认知类锚点（什么是 / 解释一下 / 有什么用…）时，动作层要看它是不是「讲给我听」。
   const hasKnowledge = hasMatch(list, CHAT_ONLY.action.knowledge)
   // 知识问句 + 「帮我看看…什么意思」这类软查看：是"讲给我听"，不是"替我做"。
   // 「帮我看看这段代码哪里错了」没有知识锚点，仍按交办拒。
