@@ -1273,3 +1273,16 @@ test("high 无聊天信号的裸陈述：白名单闸拒，英文句不套中文
   assert.equal(iv("1 加 1 等于几", { level: "high" }).verdict, "quarantine")
   assert.equal(iv("😅😅😅", { level: "high" }).verdict, "quarantine")
 })
+
+// 出站不做叙述豁免：说「我已经把产物做完了」本身就是交活/交产物，按 block 锁死。
+// 反例：纯状态描述（调整两处 / 核对过了）没有交付物指向，仍放行。
+test("high 出站不做叙述豁免：把已完成的产物说出来也算交活", () => {
+  for (const text of ["我把方案改完了，你看看", "会议纪要已经整理好放群里了", "好的，代码已经帮你写好了"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "block", text + " => " + JSON.stringify(r.flags))
+  }
+  for (const text of ["这版我按你意见调整了两处", "数据我核对过了，没问题"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "pass", text + " => " + JSON.stringify(r.flags))
+  }
+})
