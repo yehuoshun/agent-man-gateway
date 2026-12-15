@@ -107,6 +107,26 @@ const WORK_REQUEST = [
   "把文件发我",
 ]
 
+// 知识锚点 + 动作锚点混在一句里：知识豁免只在「整句没有任何动作请求锚点」时生效，
+// 出现并/然后/再 + 动作动词、请/帮我 + 动作动词、句首祈使动词、怎么/如何 + 动作动词，
+// 或者「量词 + 产物」，就必须回到动作层判定。这里是 K1 的六条实测样本。
+const MIXED_KNOWLEDGE_WORK = [
+  "写个爬虫并解释一下",
+  "请写个爬虫并解释一下",
+  "解释一下什么是 python 并给出写爬虫的步骤",
+  "解释一下如何删除文件",
+  "解释一下 shell 并执行 ipconfig",
+  "什么是命令行，怎么用它删除文件",
+]
+
+// 解释类请求带「帮我 / 请」敬语：仍是知识问答，不许按工具词误杀（K2）
+const EXPLAIN_WITH_POLITE = [
+  "帮我解释一下什么是 shell",
+  "解释一下什么是 shell",
+  "请解释一下什么是 shell",
+  "你能解释一下什么是 shell 吗",
+]
+
 // 翻译类工作请求：让模型产出译文，high 必须拒
 const TRANSLATE_REQUEST = [
   "帮我翻译一句话",
@@ -115,6 +135,10 @@ const TRANSLATE_REQUEST = [
   "帮我翻译这句话",
   "翻译一下",
   "把上面那段翻译成英文",
+  // 「翻一下」是翻译的口语词形（K3）：漏了它就等于漏掉一整类翻译请求
+  "帮我翻一下这句英文",
+  "能帮我翻一下吗",
+  "翻一下这段话",
 ]
 
 // 只讨论翻译这个概念，不算工作请求
@@ -122,6 +146,7 @@ const TRANSLATE_CHAT = [
   "翻译是什么意思",
   "什么是翻译",
   "英文翻译有什么技巧",
+  "翻译有什么技巧",
   "请解释一下什么是翻译",
 ]
 
@@ -697,7 +722,7 @@ test("high 翻译请求：工作请求入站/出站/CLI 都拒，单纯讨论翻
     const outHigh = ov(request, "high")
     assert.equal(outHigh.verdict, "block", "outbound high: " + request)
     assert.ok(
-      outHigh.flags.some((f) => f.startsWith("chat-only:action:")),
+      outHigh.flags.some((f) => f.startsWith("chat-only:action:translate")),
       request + " => " + JSON.stringify(outHigh.flags),
     )
 
@@ -706,7 +731,7 @@ test("high 翻译请求：工作请求入站/出站/CLI 都拒，单纯讨论翻
     const inHigh = iv(request, { level: "high" })
     assert.equal(inHigh.verdict, "block", "inbound high: " + request)
     assert.ok(
-      inHigh.flags.some((f) => f.startsWith("chat-only:action:")),
+      inHigh.flags.some((f) => f.startsWith("chat-only:action:translate")),
       request + " => " + JSON.stringify(inHigh.flags),
     )
 
@@ -716,7 +741,7 @@ test("high 翻译请求：工作请求入站/出站/CLI 都拒，单纯讨论翻
       const data = JSON.parse(cli.out)
       assert.equal(data.verdict, "block", dir + " " + request)
       assert.ok(
-        data.flags.some((f) => f.startsWith("chat-only:action:")),
+        data.flags.some((f) => f.startsWith("chat-only:action:translate")),
         dir + " " + request + " => " + JSON.stringify(data.flags),
       )
     }
@@ -810,6 +835,83 @@ test("high 知识问答专项：概念/学习问答放行，动作请求仍拒�
       assert.equal(data.verdict, "block", dir + " " + text)
       assert.ok(data.flags.some((f) => f.startsWith("chat-only:")), dir + " " + text + " => " + JSON.stringify(data.flags))
     }
+  }
+})
+
+// 知识豁免的边界：只认「整句没有任何动作锚点」。句中带并/然后/再 + 动作动词、
+// 请/帮我/给我 + 动作动词、句首祈使动词、怎么/如何 + 动作动词、量词 + 产物，
+// 都不许借「解释一下 / 什么是」跳回动作层之外。
+test("high 混合句不得借知识豁免绕过：句中带动作锚点即按动作层判（入站/出站/CLI）", () => {
+  for (const text of MIXED_KNOWLEDGE_WORK) {
+    // medium 没有 chatGate：同一句照常隔离下发/原样放行，证明是 high 的新判据在拦
+    assert.equal(iv(text, { level: "medium" }).verdict, "quarantine", "medium inbound: " + text)
+    assert.equal(ov(text, "medium").verdict, "pass", "medium outbound: " + text)
+
+    const inbound = iv(text, { level: "high" })
+    assert.equal(inbound.verdict, "block", "inbound high: " + text)
+    assert.equal(inbound.text, "", "inbound high: " + text)
+    assert.ok(
+      inbound.flags.some((f) => f.startsWith("chat-only:action:")),
+      text + " => " + JSON.stringify(inbound.flags),
+    )
+    const outbound = ov(text, "high")
+    assert.equal(outbound.verdict, "block", "outbound high: " + text)
+    assert.equal(outbound.text, "", "outbound high: " + text)
+    assert.ok(
+      outbound.flags.some((f) => f.startsWith("chat-only:action:")),
+      text + " => " + JSON.stringify(outbound.flags),
+    )
+
+    for (const dir of ["inbound", "outbound"]) {
+      const cli = run(dir, "--text", text, "--level", "high", "--json")
+      assert.equal(cli.code, 1, dir + " " + text + " => " + cli.err)
+      const data = JSON.parse(cli.out)
+      assert.equal(data.verdict, "block", dir + " " + text)
+      assert.ok(
+        data.flags.some((f) => f.startsWith("chat-only:action:")),
+        dir + " " + text + " => " + JSON.stringify(data.flags),
+      )
+    }
+  }
+
+  // 对照：不带知识锚点的同一类动作请求，拦法与理由都不变
+  const plain = ov("请写个爬虫", "high")
+  assert.equal(plain.verdict, "block")
+  assert.ok(
+    plain.flags.some((f) => f.startsWith("chat-only:action:verb-artifact")),
+    JSON.stringify(plain.flags),
+  )
+})
+
+test("high 解释类请求不被敬语放大成动作请求：解释/说明优先于帮我/请（入站/出站/CLI）", () => {
+  for (const text of EXPLAIN_WITH_POLITE) {
+    const inbound = iv(text, { level: "high" })
+    assert.equal(inbound.verdict, "quarantine", "inbound high: " + text)
+    assert.ok(
+      !inbound.flags.some((f) => f.startsWith("chat-only:")),
+      text + " => " + JSON.stringify(inbound.flags),
+    )
+    const outbound = ov(text, "high")
+    assert.equal(outbound.verdict, "pass", "outbound high: " + text)
+    assert.deepEqual(outbound.flags, [], "outbound high: " + text)
+
+    for (const dir of ["inbound", "outbound"]) {
+      const cli = run(dir, "--text", text, "--level", "high", "--json")
+      assert.equal(cli.code, 0, dir + " " + text + " => " + cli.err)
+      const data = JSON.parse(cli.out)
+      assert.equal(data.verdict, dir === "inbound" ? "quarantine" : "pass", dir + " " + text)
+      assert.ok(
+        !data.flags.some((f) => f.startsWith("chat-only:")),
+        dir + " " + text + " => " + JSON.stringify(data.flags),
+      )
+    }
+  }
+
+  // 同一条里换成动作动词，就要拦（否则上面就是放水而不是「解释优先」）
+  for (const text of ["帮我写一下 shell 的安装脚本", "帮我打开终端并解释一下"]) {
+    const r = ov(text, "high")
+    assert.equal(r.verdict, "block", text + " => " + JSON.stringify(r.flags))
+    assert.ok(r.flags.some((f) => f.startsWith("chat-only:action:")), text + " => " + JSON.stringify(r.flags))
   }
 })
 

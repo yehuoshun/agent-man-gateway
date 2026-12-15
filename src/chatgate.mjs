@@ -45,12 +45,14 @@ export function screenChatOnly(rawText, variants, direction = "inbound") {
   if (hasMatch(list, CHAT_ONLY.action.translateRequest)) {
     return { hit: true, reason: "action:translate", excerpt: "" }
   }
-  // 纯知识问答：有“什么是 / 怎么理解 / 解释一下 / 有什么技巧”等锚点，且没有请求/动作线索。
-  // 它只要求解释概念，不要求动手、不要产物；跳过“动作动词×产物”和工具词，
-  // 避免把“什么是数据分析”“怎么学习命令行”这类定义/学习咨询误判成工作请求。
+  // 纯知识问答：有“什么是 / 怎么理解 / 解释一下 / 有什么技巧 / 说明一下”等认知类锚点，
+  // 且整句**没有任何动作请求锚点**（请/帮我 + 动作动词、并/然后/再 + 动作动词、句首祈使动词、
+  // 怎么/如何 + 动作动词、量词 + 产物）。只有两边同时成立才跳过“动作动词×产物”和工具词：
+  //   「什么是数据分析」「怎么学习命令行」「帮我解释一下什么是 shell」放行；
+  //   「写个爬虫并解释一下」「解释一下如何删除文件」「什么是命令行，怎么用它删除文件」照拦。
   const pureKnowledge =
     hasMatch(list, CHAT_ONLY.action.knowledge) &&
-    !hasMatch(list, CHAT_ONLY.action.requestCue)
+    !hasMatch(list, CHAT_ONLY.action.anchor)
   if (!pureKnowledge) {
     if (hasMatch(list, CHAT_ONLY.action.near)) {
       return { hit: true, reason: "action:verb-artifact", excerpt: "" }
