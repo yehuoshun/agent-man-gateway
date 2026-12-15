@@ -1,4 +1,4 @@
-﻿import { screenOutbound, screenInbound } from "../../src/index.mjs"
+import { screenOutbound, screenInbound } from "../../src/index.mjs"
 const cases = [
   "怎么处理焦虑",
   "我最近压力好大，怎么调整",

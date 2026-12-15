@@ -5,10 +5,12 @@
 // - 自己用：`inbound|outbound|file` 三个子命令，退 0 放行 / 1 拒 / 64 用法错；
 // - 当 agent-man 的零件：无参答一行（只读）、`--describe` 报五个字段、stdout ≤8KB。
 //   零件这一侧不许"跑起来才发现参数不对"：所以无参永远是只读的一行，不占任何写通道。
+import { readFileSync } from "node:fs"
 import {
   BLOCK_INBOUND, COMPLIANCE_BLOCK, COMPLIANCE_CUSTOM, COMPLIANCE_POLICY,
   PART, REPLY_BLOCK, TRUSTED, LEVEL_NAMES, screenFile, screenInbound, screenOutbound,
 } from "../src/index.mjs"
+import { collectStats, formatStats } from "../src/stats.mjs"
 
 // design §8：退 64 是参数错、69 是缺依赖、75 是超时。网关没有外部依赖，69/75 用不上，
 // 但用法错必须说 64——骨架据此把"调用方写错了"与"零件坏了"分开，不冤枉一个好零件。
@@ -32,8 +34,10 @@ const USAGE = "用法:\n" +
   "  agent-man-gateway file --name <附件名> [--mime <类型>] [--bytes <大小>] " +
   "[--source group:1] [--trust untrusted] [--level low|medium|high] [--json]\n" +
   "  agent-man-gateway outbound --text <文字> [--level low|medium|high] [--json]\n" +
+  "  agent-man-gateway stats --file <语料文件|-> [--level low|medium|high]\n" +
   "\n" +
   "审查档位：low < medium（默认） < high；附件任何档位一律拒。\n" +
+  "stats：一行一句（也收 {\"text\":…,\"dir\":\"inbound|outbound\"}），打印判据命中直方图与一次未命中的判据。\n" +
   "退出码：0 放行 / 1 拒 / 64 用法错。\n"
 
 function usage(why) {
@@ -128,7 +132,31 @@ if (got.level !== undefined && !LEVEL_NAMES.includes(got.level)) {
 }
 
 let result
-if (cmd === "inbound") {
+if (cmd === "stats") {
+  // 归因入口：只读文件/stdin、只打印，不判单句。
+  const src = got.file
+  if (src === undefined) usage("stats 要 --file（给 - 表示从 stdin 读）")
+  let raw
+  try {
+    raw = readFileSync(src === "-" ? 0 : src, "utf8")
+  } catch (e) {
+    usage("stats 读不了「" + src + "」：" + (e?.code ?? e?.message))
+  }
+  const entries = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      if (!line.startsWith("{")) return line
+      try {
+        return JSON.parse(line)
+      } catch {
+        return usage("stats：这一行不是合法 JSON：" + line.slice(0, 40))
+      }
+    })
+  process.stdout.write(formatStats(collectStats(entries, { level: got.level })))
+  process.exit(EXIT.ok)
+} else if (cmd === "inbound") {
   if (got.text === undefined && got.file === undefined) usage("inbound 至少要有 --text 或 --file")
   result = screenInbound({ text: got.text, file: got.file, source: got.source, trust: got.trust, level: got.level })
 } else if (cmd === "file") {

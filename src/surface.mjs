@@ -145,6 +145,18 @@ export function decodedVariants(normalized) {
 // 判定前处理的总入口：原文 → 一整套判定变体（入站、出站都只调这一个）。
 // 顺序有意义：第 0 个永远是归一化主串（全折叠），其余是补充形态。
 // **不做名额截断**：判定必须遍历「所有变体 × 所有规则」，命中即可拒。
+// 判据在变体上挨个试：插空格、繁体、编码、谐音都要过同一套正则。
+// 带 g/y 标志的正则有 lastIndex 状态，跨句复用会把上一句的匹配位置带过来，所以进出都归零。
+export function matchesAnyVariant(variants, re) {
+  for (const variant of variants) {
+    re.lastIndex = 0
+    const hit = re.test(variant)
+    re.lastIndex = 0
+    if (hit) return true
+  }
+  return false
+}
+
 export function matchVariants(text) {
   const out = []
   const add = (v) => {
